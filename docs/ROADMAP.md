@@ -1,11 +1,11 @@
 # Roadmap — Projeto Jarvis
 
-## MVP (Foco Atual — Aprovado pelo Conselho)
-- [ ] Infra base no Docker: `NATS`, `ai-memory`, `Ollama` (`qwen3:4b`) e `AI Gateway` (LiteLLM com Gemini Flash + fallback local).
-- [ ] `core-go`: assinatura NATS, chamada ao AI Gateway, `JARVIS_MODE=read_only`, Circuit Breaker (máx. 6 iterações) e 1 MCP somente-leitura.
-- [ ] `edge-rust`: CLI nativo no host conectado ao NATS + gravação *push-to-talk* (`cpal`).
-- [ ] `ml-python`: STT (`faster-whisper`) + TTS (`Piper`/`Kokoro`) via gRPC + NATS.
-- [ ] Logs estruturados com `trace_id` (UUIDv7) de ponta a ponta.
+## MVP (v0.1.0 — Concluído)
+- [x] Infra base no Docker: `NATS`, `ai-memory`, `Ollama` (`qwen3:4b`) e `AI Gateway` (LiteLLM com Gemini Flash + fallback local).
+- [x] `core-go`: assinatura NATS, chamada ao AI Gateway, `JARVIS_MODE=read_only`, Circuit Breaker (máx. 6 iterações) e 1 MCP somente-leitura.
+- [x] `edge-rust`: CLI nativo no host conectado ao NATS + gravação *push-to-talk* (`cpal`).
+- [x] `ml-python`: STT (`faster-whisper`) + TTS (`Piper`/`Kokoro`) via gRPC + NATS.
+- [x] Logs estruturados com `trace_id` (UUIDv7) de ponta a ponta.
 
 ## V1 (Uso Diário e Proatividade)
 - [ ] Wake Word local (`ort`), *wake acknowledgment*, TTS em streaming por frase e *barge-in*.
