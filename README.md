@@ -3,14 +3,18 @@
 [![CI](https://github.com/brandas-pc/jarvis/actions/workflows/ci.yml/badge.svg)](https://github.com/brandas-pc/jarvis/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Jarvis is a **local-first, event-driven personal AI assistant** built as a polyglot microservices monorepo. Each language runs where it excels: **Rust** runs natively on the host for low-latency audio capture and terminal UX, **Go** orchestrates LLM workflows, MCP tool execution, and safety guardrails inside Docker, and **Python** handles local speech-to-text and text-to-speech inference.
+> **Language / Idioma:** [English (EN)](#english-documentation) | [Português (PT-BR)](#documentação-em-português-pt-br)
 
 ---
 
-## Architecture
+## English Documentation
+
+Jarvis is a **local-first, event-driven personal AI assistant** built as a polyglot microservices monorepo. Each language runs where it excels: **Rust** runs natively on the host for low-latency audio capture and terminal UX, **Go** orchestrates LLM workflows, MCP tool execution, and safety guardrails inside Docker, and **Python** handles local speech-to-text and text-to-speech inference.
+
+### Architecture
 
 - **Control & Text Plane ([events.schema.json](contracts/schemas/events.schema.json)):** NATS Pub/Sub + JetStream carries JSON envelopes with mandatory UUIDv7 `trace_id` propagation across all services. Raw audio never touches NATS.
-- **Audio Plane ([audio.proto](contracts/proto/audio.proto)):** Bidirectional/client-streaming gRPC carries raw 16kHz 16-bit PCM audio between `edge-rust` (host) and `ml-python` (Docker).
+- **Audio Plane ([audio.proto](contracts/proto/audio.proto)):** gRPC streaming carries raw 16-bit PCM audio between `edge-rust` (host) and `ml-python` (Docker) for both STT (`TranscribeStream`) and TTS playback (`StreamAudio`).
 - **LLM Gateway:** `core-go` never calls LLM provider APIs directly; all inference routes through a self-hosted LiteLLM **AI Gateway** with budget caps and local-first routing.
 
 ```mermaid
@@ -48,9 +52,7 @@ flowchart LR
     MEM -. "ADRs & Handoffs" .- CG
 ```
 
----
-
-## Polyglot Service Breakdown
+### Polyglot Service Breakdown
 
 | Service | Language | Runtime | Responsibility |
 | :--- | :--- | :--- | :--- |
@@ -60,11 +62,9 @@ flowchart LR
 | `services/integrations-ts` | **TypeScript (`pnpm`)** | Docker (V1) | Custom MCP servers and external bridges (WhatsApp, n8n, Playwright). |
 | `services/edge-xr` | **Web / WebXR** | Browser / Quest 3 (V2) | Spatial Passthrough HUD connected to NATS over WebSocket. |
 
----
+### AI FinOps & Security Guardrails
 
-## AI FinOps & Security Guardrails
-
-### 4-Tier Cost Ladder
+#### 4-Tier Cost Ladder
 
 | Tier | Engine | Cost | Role |
 | :--- | :--- | :--- | :--- |
@@ -73,7 +73,7 @@ flowchart LR
 | **Tier 2** | **Gemini Flash** (via LiteLLM) | Low / Free Tier | Daily voice conversations and simple MCP tool calling. |
 | **Tier 3** | **Gemini Pro / Claude Sonnet** | On Escalation | Complex planning with automatic `prompt-refiner` when lower tiers fail. |
 
-### Safety & Governance
+#### Safety & Governance
 
 - **Read-Only MVP Lock:** `core-go` enforces `JARVIS_MODE=read_only` with a single read-only MCP server (scoped to `docs/`).
 - **Circuit Breaker:** Hard cap of `MAX_TOOL_ITERATIONS=6` tool-calling loops per `trace_id`.
@@ -81,17 +81,15 @@ flowchart LR
 - **Zero Direct LLM Calls:** All model requests go through `http://ai-gateway:4000/v1` with a `$5.00 / 30d` budget cap in `infra/gateway/config.yaml`.
 - **End-to-End Traceability:** Every NATS message and gRPC stream carries a UUIDv7 `trace_id`.
 
----
+### Quickstart (100% Local MVP Mode)
 
-## Quickstart (100% Local MVP Mode)
-
-### Prerequisites
+#### Prerequisites
 
 - **Docker** & **Docker Compose v2**
 - **[just](https://github.com/casey/just)** command runner
-- **Rust toolchain** (`cargo`) + ALSA headers (`libasound2-dev` on Debian/Ubuntu) for running `edge-rust` natively on the host
+- **Rust toolchain** (`cargo`) + ALSA headers (`libasound2-dev` on Debian/Ubuntu or `alsa-lib` + `pkgconf` on Arch) for running `edge-rust` natively on the host
 
-### Setup & Run
+#### Setup & Run
 
 1. Create your local `.env` (no cloud API key is required for local Ollama mode):
    ```bash
@@ -113,7 +111,7 @@ flowchart LR
    just status
    ```
 
-5. Once service skeletons are in place, start the full backend and launch `edge-rust` on the host:
+5. Start the full backend and launch `edge-rust` natively on the host (type `/ptt` in the REPL for push-to-talk voice):
    ```bash
    just dev
    ```
@@ -123,31 +121,27 @@ flowchart LR
    just down
    ```
 
----
+### Roadmap
 
-## Roadmap
-
-### MVP (`v0.1.0`) — Current Focus
+#### MVP (`v0.1.0` — Completed)
 - Base Docker infrastructure: `NATS`, `ai-memory`, `Ollama` (`qwen3:4b`), and `ai-gateway` (LiteLLM).
-- `core-go`: NATS consumer/publisher, AI Gateway client, `JARVIS_MODE=read_only`, Circuit Breaker (`MAX_TOOL_ITERATIONS=6`), and 1 read-only MCP server.
-- `edge-rust`: Host CLI + push-to-talk audio capture (`cpal`).
-- `ml-python`: `faster-whisper` STT + `Piper`/`Kokoro` TTS over gRPC and NATS.
+- `core-go`: NATS consumer/publisher, AI Gateway client, `JARVIS_MODE=read_only`, Circuit Breaker (`MAX_TOOL_ITERATIONS=6`), and 1 read-only MCP server (`docs/`).
+- `edge-rust`: Native host CLI + push-to-talk audio capture/playback (`cpal`) + gRPC client (`tonic`).
+- `ml-python`: `faster-whisper` STT + `Piper` TTS over gRPC and NATS.
 - Structured logging with end-to-end UUIDv7 `trace_id`.
 
-### V1 (`v0.2.0`) — Daily Driver & Proactivity
+#### V1 (`v0.2.0`) — Daily Driver & Proactivity
 - Local Wake Word (`ort`), immediate wake acknowledgment, sentence-streaming TTS, and barge-in interruption.
 - Full `ratatui` TUI with live service state panel (`jarvis.sys.state.*`) and on-demand host context (clipboard / active window).
 - `integrations-ts` + `n8n` (WhatsApp, Gmail, Calendar) protected by Approval Gates (`jarvis.agent.confirm`).
 - Focus Mode, JetStream notification batching (Digest), Parallel Tool Calling, and native Prompt Caching.
 
-### V2 (`v1.0.0`) — Scale, Hardening & Spatial HUD
+#### V2 (`v1.0.0`) — Scale, Hardening & Spatial HUD
 - **Meta Quest 3 Spatial HUD (`services/edge-xr`):** NATS WebSocket (`port 8080`) driving a floating Passthrough panel for conversation, approval queue, gateway telemetry, and proactive feed.
 - Semantic cache (`messkan/prompt-cache`), Tier 3 automatic Prompt Refiner, and production memory via MCP (`Graphiti` bi-temporal graph / `Basic Memory`).
 - Full observability (`OpenTelemetry` + `Langfuse`), `Promptfoo` regression suites, ephemeral Docker code sandbox, and Speaker Verification (WeSpeaker ONNX).
 
----
-
-## Documentation & ADRs
+### Documentation & ADRs
 
 - **Architecture Decisions:** [ADR-001: MVP Scope](docs/ai-memory/ADR-001-mvp-scope.md)
 - **Architecture Overview:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -157,6 +151,99 @@ flowchart LR
 
 ---
 
-## License
+## Documentação em Português (PT-BR)
+
+O **Jarvis** é um **assistente pessoal de IA via terminal, *local-first* e orientado a eventos**, construído como um monorepo de microsserviços poliglota. Cada linguagem roda onde entrega mais resultado: **Rust** roda nativamente no host para captura de áudio com baixa latência e UX de terminal, **Go** orquestra fluxos de LLM, ferramentas MCP e travas de segurança no Docker, e **Python** executa a inferência local de STT e TTS.
+
+### Arquitetura
+
+*(Veja o diagrama Mermaid na seção em inglês acima.)*
+
+- **Plano de Controle e Texto ([events.schema.json](contracts/schemas/events.schema.json)):** NATS Pub/Sub + JetStream trafega envelopes JSON com `trace_id` (UUIDv7) obrigatório em todos os serviços. Áudio bruto nunca trafega no NATS.
+- **Plano de Áudio ([audio.proto](contracts/proto/audio.proto)):** Streaming gRPC trafega áudio PCM 16-bit entre `edge-rust` (host) e `ml-python` (Docker), tanto para STT (`TranscribeStream`) quanto para reprodução TTS (`StreamAudio`).
+- **AI Gateway:** o `core-go` nunca chama APIs de LLM diretamente; todo tráfego passa pelo **AI Gateway** self-hosted (LiteLLM) com teto de orçamento e roteamento *local-first*.
+
+### Divisão dos Serviços Poliglotas
+
+| Serviço | Linguagem | Execução | Responsabilidade |
+| :--- | :--- | :--- | :--- |
+| `services/edge-rust` | **Rust** | **Nativo no Host** | Captura e reprodução de áudio (`cpal`), CLI/*push-to-talk* (MVP), TUI `ratatui` e VAD/Wake Word `ort` (V1). |
+| `services/core-go` | **Go** | Docker | Daemon central, orquestração de LLM, Host MCP (`mcp-go`), Circuit Breaker, Approval Gates e roteamento por `trace_id`. |
+| `services/ml-python` | **Python (`uv`)** | Docker | Worker local de IA para STT (`faster-whisper` `small`/`int8`) e TTS (`Piper` / `Kokoro-82M`) via gRPC + NATS. |
+| `services/integrations-ts` | **TypeScript (`pnpm`)** | Docker (V1) | Servidores MCP customizados e pontes externas (WhatsApp, n8n, Playwright). |
+| `services/edge-xr` | **Web / WebXR** | Browser / Quest 3 (V2) | HUD espacial em Passthrough conectado ao NATS via WebSocket. |
+
+### FinOps de IA (Escada de 4 Níveis) e Segurança
+
+| Nível | Motor | Custo | Papel |
+| :--- | :--- | :--- | :--- |
+| **Nível 0** | Go determinístico + Cache Semântico (V2) | `R$ 0` | Comandos exatos tratados em Go e `messkan/prompt-cache` (V2). |
+| **Nível 1** | **Ollama local** (`qwen3:4b` / `8b`) | `R$ 0` | **Padrão no modo 100% local do MVP**, triagem de webhooks e fallback automático da nuvem. |
+| **Nível 2** | **Gemini Flash** (via LiteLLM) | Baixo custo / Free Tier | Conversas por voz no dia a dia e *tool calling* simples via MCP. |
+| **Nível 3** | **Gemini Pro / Claude Sonnet** | Sob escalonamento | Planejamento complexo com `prompt-refiner` automático quando os níveis inferiores falharem. |
+
+- **Trava Somente-Leitura no MVP:** `core-go` impõe `JARVIS_MODE=read_only` com 1 servidor MCP somente-leitura (restrito a `docs/`).
+- **Circuit Breaker:** limite máximo de `MAX_TOOL_ITERATIONS=6` iterações de *tool calling* por `trace_id`.
+- **Approval Gates:** ações destrutivas ou envios externos exigem confirmação explícita via `jarvis.agent.confirm`.
+- **Zero Chamadas Diretas a LLMs:** toda requisição passa por `http://ai-gateway:4000/v1` com teto de `$5.00 / 30d` em `infra/gateway/config.yaml`.
+- **Rastreabilidade Ponta a Ponta:** todo evento NATS e stream gRPC carrega um `trace_id` UUIDv7.
+
+### Início Rápido (Modo MVP 100% Local)
+
+#### Pré-requisitos
+
+- **Docker** e **Docker Compose v2**
+- **[just](https://github.com/casey/just)**
+- **Toolchain Rust** (`cargo`) + headers ALSA (`alsa-lib` e `pkgconf` no Arch, ou `libasound2-dev` e `pkg-config` no Debian/Ubuntu) para rodar o `edge-rust` nativamente no host
+
+#### Passo a Passo
+
+1. Crie seu `.env` local (nenhuma chave de nuvem é necessária no modo Ollama local):
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Suba a infraestrutura base (`NATS`, `ai-memory`, `Ollama` e `ai-gateway`):
+   ```bash
+   just infra-up
+   ```
+
+3. Baixe o modelo local de Nível 1 (`qwen3:4b`) no Ollama:
+   ```bash
+   just pull-local-model
+   ```
+
+4. Verifique o status dos containers e a saúde do NATS:
+   ```bash
+   just status
+   ```
+
+5. Suba todo o backend e abra o `edge-rust` nativamente no host (digite `/ptt` no REPL para usar voz *push-to-talk*):
+   ```bash
+   just dev
+   ```
+
+6. Para encerrar os containers:
+   ```bash
+   just down
+   ```
+
+### Roadmap
+
+- **MVP (`v0.1.0` — Concluído):** Infra base (`NATS`, `ai-memory`, `Ollama` `qwen3:4b`, `ai-gateway`), `core-go` (`read_only`, Circuit Breaker, MCP `docs/`), `ml-python` (`faster-whisper` + `Piper` via gRPC/NATS), `edge-rust` nativo no host (CLI + *push-to-talk*) e logs com `trace_id` UUIDv7.
+- **V1 (`v0.2.0`):** Wake word local (`ort`), *wake acknowledgment*, TTS em streaming por frase, *barge-in*, TUI completa em `ratatui`, `integrations-ts` + `n8n` com *Approval Gates*, contexto sob demanda, Focus Mode / Digest e Parallel Tool Calling.
+- **V2 (`v1.0.0`):** HUD espacial no **Meta Quest 3** (`services/edge-xr` via NATS WebSocket), cache semântico, Refiner automático no Nível 3, memória de produção (`Graphiti` / `Basic Memory`), `OpenTelemetry` + `Langfuse`, `Promptfoo`, Sandbox Docker efêmero e Speaker Verification.
+
+### Documentação & ADRs
+
+- **Decisões Arquiteturais:** [ADR-001: Escopo do MVP](docs/ai-memory/ADR-001-mvp-scope.md)
+- **Visão de Arquitetura:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Roadmap:** [docs/ROADMAP.md](docs/ROADMAP.md)
+- **Invariantes para Agentes:** [AGENTS.md](AGENTS.md)
+- **Contratos:** [Schema de Eventos NATS](contracts/schemas/events.schema.json) | [Proto de Áudio gRPC](contracts/proto/audio.proto)
+
+---
+
+## License / Licença
 
 Released under the [MIT License](LICENSE).
