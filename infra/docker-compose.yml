@@ -80,7 +80,6 @@ services:
     depends_on:
       - nats
       - ai-gateway
-      - ml-python
     restart: unless-stopped
 
 volumes:

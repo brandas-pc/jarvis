@@ -1,0 +1,129 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"jarvis/services/core-go/internal/gateway"
+)
+
+// DefaultSystemPrompt is the static prefix used for all MVP interactions to enable prompt caching.
+const DefaultSystemPrompt = `You are Jarvis, a concise, accurate, local-first personal AI assistant running in a terminal environment.
+You are currently operating in read-only MVP mode: do not claim to modify files, run destructive actions, or send external messages.
+Keep answers direct, helpful, and easy to read in a terminal.`
+
+// LLMClient abstracts the AI Gateway chat client.
+type LLMClient interface {
+	Chat(ctx context.Context, traceID string, req gateway.ChatRequest) (gateway.ChatResponse, error)
+}
+
+// ToolExecutor abstracts MCP tool discovery, access classification, and execution.
+type ToolExecutor interface {
+	ListTools() []any
+	Classify(name string) ToolAccess
+	Execute(ctx context.Context, traceID, name, argsJSON string) (string, error)
+}
+
+// Result contains the final agent response and execution metadata.
+type Result struct {
+	Text       string
+	Model      string
+	Iterations int
+}
+
+// Orchestrator coordinates LLM calls, tool execution, and safety guards.
+type Orchestrator struct {
+	llm    LLMClient
+	tools  ToolExecutor
+	guard  *Guard
+	model  string
+	logger *slog.Logger
+}
+
+// NewOrchestrator constructs an Orchestrator. tools may be nil when no MCP servers are attached.
+func NewOrchestrator(llm LLMClient, tools ToolExecutor, guard *Guard, model string, logger *slog.Logger) *Orchestrator {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Orchestrator{
+		llm:    llm,
+		tools:  tools,
+		guard:  guard,
+		model:  model,
+		logger: logger,
+	}
+}
+
+// HandleText processes a user text prompt under a per-trace circuit breaker and read-only guard.
+func (o *Orchestrator) HandleText(ctx context.Context, traceID, userText string) (Result, error) {
+	messages := []gateway.Message{
+		{Role: "system", Content: DefaultSystemPrompt},
+		{Role: "user", Content: userText},
+	}
+
+	var toolDefs []any
+	if o.tools != nil {
+		toolDefs = o.tools.ListTools()
+	}
+
+	breaker := o.guard.NewTraceBreaker(traceID)
+
+	for {
+		resp, err := o.llm.Chat(ctx, traceID, gateway.ChatRequest{
+			Model:    o.model,
+			Messages: messages,
+			Tools:    toolDefs,
+		})
+		if err != nil {
+			return Result{}, err
+		}
+
+		msg := resp.Choices[0].Message
+		respModel := resp.Model
+		if respModel == "" {
+			respModel = o.model
+		}
+
+		if len(msg.ToolCalls) == 0 {
+			return Result{
+				Text:       strings.TrimSpace(msg.Content),
+				Model:      respModel,
+				Iterations: breaker.Count(),
+			}, nil
+		}
+
+		iter, err := breaker.Next()
+		if err != nil {
+			o.logger.Warn("circuit breaker tripped", "trace_id", traceID, "iterations", iter, "error", err)
+			return Result{Model: respModel, Iterations: iter}, err
+		}
+
+		messages = append(messages, msg)
+
+		if o.tools == nil {
+			return Result{Model: respModel, Iterations: iter}, fmt.Errorf("model requested tool execution without configured MCP tools")
+		}
+
+		for _, tc := range msg.ToolCalls {
+			access := o.tools.Classify(tc.Function.Name)
+			if authErr := o.guard.AuthorizeTool(tc.Function.Name, access); authErr != nil {
+				o.logger.Warn("tool blocked by guard", "trace_id", traceID, "tool", tc.Function.Name, "access", access, "error", authErr)
+				return Result{Model: respModel, Iterations: iter}, authErr
+			}
+
+			out, execErr := o.tools.Execute(ctx, traceID, tc.Function.Name, tc.Function.Arguments)
+			if execErr != nil {
+				out = fmt.Sprintf("tool error: %v", execErr)
+			}
+
+			messages = append(messages, gateway.Message{
+				Role:       "tool",
+				ToolCallID: tc.ID,
+				Name:       tc.Function.Name,
+				Content:    out,
+			})
+		}
+	}
+}

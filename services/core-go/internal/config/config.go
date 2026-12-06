@@ -1,0 +1,105 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	ModeReadOnly  = "read_only"
+	ModeReadWrite = "read_write"
+)
+
+var forbiddenDirectLLMHosts = map[string]struct{}{
+	"api.openai.com":                     {},
+	"generativelanguage.googleapis.com":  {},
+	"api.anthropic.com":                  {},
+}
+
+// Config holds runtime settings for the core-go daemon.
+type Config struct {
+	NATSURL           string
+	AIGatewayURL      string
+	AIGatewayKey      string
+	Model             string
+	Mode              string
+	MaxToolIterations int
+	GatewayTimeout    time.Duration
+}
+
+// Load reads configuration from environment variables and enforces core-go invariants.
+func Load() (Config, error) {
+	cfg := Config{
+		NATSURL:           envOrDefault("NATS_URL", "nats://nats:4222"),
+		AIGatewayURL:      strings.TrimRight(envOrDefault("AI_GATEWAY_URL", "http://ai-gateway:4000/v1"), "/"),
+		AIGatewayKey:      os.Getenv("AI_GATEWAY_KEY"),
+		Model:             envOrDefault("AI_MODEL", "jarvis-fast"),
+		Mode:              envOrDefault("JARVIS_MODE", ModeReadOnly),
+		MaxToolIterations: 6,
+		GatewayTimeout:    90 * time.Second,
+	}
+
+	if raw := os.Getenv("MAX_TOOL_ITERATIONS"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid MAX_TOOL_ITERATIONS %q: %w", raw, err)
+		}
+		cfg.MaxToolIterations = n
+	}
+
+	if raw := os.Getenv("AI_GATEWAY_TIMEOUT_SEC"); raw != "" {
+		sec, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid AI_GATEWAY_TIMEOUT_SEC %q: %w", raw, err)
+		}
+		cfg.GatewayTimeout = time.Duration(sec) * time.Second
+	}
+
+	if err := cfg.validate(); err != nil {
+		return Config{}, err
+	}
+
+	return cfg, nil
+}
+
+func (c Config) validate() error {
+	if c.NATSURL == "" {
+		return errors.New("NATS_URL must not be empty")
+	}
+
+	parsed, err := url.Parse(c.AIGatewayURL)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return fmt.Errorf("invalid AI_GATEWAY_URL %q", c.AIGatewayURL)
+	}
+
+	host := strings.ToLower(parsed.Hostname())
+	if _, forbidden := forbiddenDirectLLMHosts[host]; forbidden {
+		return fmt.Errorf("AI_GATEWAY_URL host %q violates AGENTS.md: core-go must route all LLM traffic through AI Gateway", host)
+	}
+
+	if c.Mode != ModeReadOnly && c.Mode != ModeReadWrite {
+		return fmt.Errorf("invalid JARVIS_MODE %q: must be %q or %q", c.Mode, ModeReadOnly, ModeReadWrite)
+	}
+
+	if c.MaxToolIterations < 1 || c.MaxToolIterations > 20 {
+		return fmt.Errorf("MAX_TOOL_ITERATIONS must be between 1 and 20, got %d", c.MaxToolIterations)
+	}
+
+	if c.GatewayTimeout <= 0 {
+		return fmt.Errorf("AI_GATEWAY_TIMEOUT_SEC must be > 0, got %s", c.GatewayTimeout)
+	}
+
+	return nil
+}
+
+func envOrDefault(key, fallback string) string {
+	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
+		return val
+	}
+	return fallback
+}
