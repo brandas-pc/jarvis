@@ -75,8 +75,13 @@ services:
       - NATS_URL=nats://nats:4222
       - AI_GATEWAY_URL=http://ai-gateway:4000/v1
       - AI_GATEWAY_KEY=${LITELLM_MASTER_KEY:-sk-jarvis-local-dev}
+      - AI_GATEWAY_TIMEOUT_SEC=180
       - JARVIS_MODE=read_only   # Trava do Conselho para o MVP
       - MAX_TOOL_ITERATIONS=6   # Circuit Breaker por trace_id
+      - MCP_DOCS_BIN=/usr/local/bin/jarvis-mcp-docs
+      - MCP_DOCS_ROOT=/data/docs
+    volumes:
+      - ../docs:/data/docs:ro
     depends_on:
       - nats
       - ai-gateway

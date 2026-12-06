@@ -130,3 +130,13 @@ func TestOrchestrator_HandleText_CircuitBreakerTrips(t *testing.T) {
 		t.Fatalf("expected 6 tool executions before trip, got %d", tools.executed)
 	}
 }
+
+func TestStripThinking(t *testing.T) {
+	raw := "<think>internal reasoning</think>\n\n  Final concise answer.  "
+	if got := stripThinking(raw); got != "Final concise answer." {
+		t.Fatalf("unexpected stripped text: %q", got)
+	}
+	if got := stripThinking("  Plain answer  "); got != "Plain answer" {
+		t.Fatalf("unexpected plain text: %q", got)
+	}
+}

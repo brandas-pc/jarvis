@@ -30,6 +30,8 @@ type Config struct {
 	Mode              string
 	MaxToolIterations int
 	GatewayTimeout    time.Duration
+	MCPDocsBin        string
+	MCPDocsRoot       string
 }
 
 // Load reads configuration from environment variables and enforces core-go invariants.
@@ -42,6 +44,8 @@ func Load() (Config, error) {
 		Mode:              envOrDefault("JARVIS_MODE", ModeReadOnly),
 		MaxToolIterations: 6,
 		GatewayTimeout:    90 * time.Second,
+		MCPDocsBin:        strings.TrimSpace(os.Getenv("MCP_DOCS_BIN")),
+		MCPDocsRoot:       envOrDefault("MCP_DOCS_ROOT", "/data/docs"),
 	}
 
 	if raw := os.Getenv("MAX_TOOL_ITERATIONS"); raw != "" {

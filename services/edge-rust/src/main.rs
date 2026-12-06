@@ -49,7 +49,7 @@ fn print_usage() {
            jarvis-edge --help         Show this help message\n\n\
          ENV:\n  \
            NATS_URL                   NATS server URL (default: nats://127.0.0.1:4222)\n  \
-           RESPONSE_TIMEOUT_SECS      Response timeout in seconds (default: 120)"
+           RESPONSE_TIMEOUT_SECS      Response timeout in seconds (default: 300)"
     );
 }
 
@@ -122,7 +122,7 @@ async fn main() -> ExitCode {
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|&v| v > 0)
-        .unwrap_or(120);
+        .unwrap_or(300);
     let timeout = Duration::from_secs(timeout_secs);
 
     let client = match async_nats::connect(&nats_url).await {

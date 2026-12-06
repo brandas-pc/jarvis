@@ -6,19 +6,23 @@ model_list:
   # and uncomment router_settings.fallbacks below.
   - model_name: jarvis-fast
     litellm_params:
-      model: ollama/qwen3:4b
+      model: ollama_chat/qwen3:4b
       api_base: http://ollama:11434
+    model_info:
+      supports_function_calling: true
 
   - model_name: jarvis-local
     litellm_params:
-      model: ollama/qwen3:4b
+      model: ollama_chat/qwen3:4b
       api_base: http://ollama:11434
+    model_info:
+      supports_function_calling: true
 
 router_settings:
   # fallbacks:
   #   - {"jarvis-fast": ["jarvis-local"]}
-  num_retries: 2
-  timeout: 60
+  num_retries: 1
+  timeout: 180
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

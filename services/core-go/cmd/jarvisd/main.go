@@ -16,6 +16,7 @@ import (
 	"jarvis/services/core-go/internal/config"
 	"jarvis/services/core-go/internal/events"
 	"jarvis/services/core-go/internal/gateway"
+	jmcp "jarvis/services/core-go/internal/mcp"
 )
 
 const maxConcurrentRequests = 8
@@ -49,9 +50,25 @@ func main() {
 	}
 	defer nc.Close()
 
+	var toolExec agent.ToolExecutor
+	var mcpTools []string
+	if cfg.MCPDocsBin != "" {
+		initCtx, initCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		mcpHost, mcpErr := jmcp.NewStdioHost(initCtx, cfg.MCPDocsBin, nil, "--root", cfg.MCPDocsRoot)
+		initCancel()
+		if mcpErr != nil {
+			logger.Error("failed to initialize mcp docs host", "bin", cfg.MCPDocsBin, "docs_root", cfg.MCPDocsRoot, "error", mcpErr)
+			os.Exit(1)
+		}
+		defer func() { _ = mcpHost.Close() }()
+		toolExec = mcpHost
+		mcpTools = mcpHost.ToolNames()
+		logger.Info("mcp host initialized", "tools", mcpTools, "docs_root", cfg.MCPDocsRoot)
+	}
+
 	gwClient := gateway.NewClient(cfg.AIGatewayURL, cfg.AIGatewayKey, cfg.GatewayTimeout)
 	guard := agent.NewGuard(cfg.Mode, cfg.MaxToolIterations)
-	orch := agent.NewOrchestrator(gwClient, nil, guard, cfg.Model, logger)
+	orch := agent.NewOrchestrator(gwClient, toolExec, guard, cfg.Model, logger)
 
 	rootCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -89,7 +106,11 @@ func main() {
 				return
 			}
 
-			reqCtx, cancel := context.WithTimeout(rootCtx, cfg.GatewayTimeout+10*time.Second)
+			reqTimeout := cfg.GatewayTimeout * time.Duration(cfg.MaxToolIterations+1)
+			if reqTimeout > 10*time.Minute {
+				reqTimeout = 10 * time.Minute
+			}
+			reqCtx, cancel := context.WithTimeout(rootCtx, reqTimeout)
 			defer cancel()
 
 			res, handleErr := orch.HandleText(reqCtx, e.TraceID, text)
@@ -124,7 +145,7 @@ func main() {
 	}
 	defer func() { _ = sub.Unsubscribe() }()
 
-	publishStartupState(nc, logger, cfg)
+	publishStartupState(nc, logger, cfg, mcpTools)
 
 	logger.Info("core-go daemon started",
 		"nats_url", cfg.NATSURL,
@@ -155,12 +176,13 @@ func main() {
 	}
 }
 
-func publishStartupState(nc *nats.Conn, logger *slog.Logger, cfg config.Config) {
+func publishStartupState(nc *nats.Conn, logger *slog.Logger, cfg config.Config, mcpTools []string) {
 	stateEnv := events.NewEnvelope("core-go-startup", "core-go/daemon", events.PriorityLow, map[string]any{
 		"status":              "ready",
 		"mode":                cfg.Mode,
 		"model":               cfg.Model,
 		"max_tool_iterations": cfg.MaxToolIterations,
+		"mcp_tools":           mcpTools,
 	})
 	data, err := json.Marshal(stateEnv)
 	if err != nil {

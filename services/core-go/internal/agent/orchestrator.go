@@ -12,6 +12,7 @@ import (
 // DefaultSystemPrompt is the static prefix used for all MVP interactions to enable prompt caching.
 const DefaultSystemPrompt = `You are Jarvis, a concise, accurate, local-first personal AI assistant running in a terminal environment.
 You are currently operating in read-only MVP mode: do not claim to modify files, run destructive actions, or send external messages.
+When documentation tools (list_docs, read_doc) are available, use them to inspect files in docs/ before answering questions about project architecture, roadmap, or ADRs instead of guessing.
 Keep answers direct, helpful, and easy to read in a terminal.`
 
 // LLMClient abstracts the AI Gateway chat client.
@@ -88,7 +89,7 @@ func (o *Orchestrator) HandleText(ctx context.Context, traceID, userText string)
 
 		if len(msg.ToolCalls) == 0 {
 			return Result{
-				Text:       strings.TrimSpace(msg.Content),
+				Text:       stripThinking(msg.Content),
 				Model:      respModel,
 				Iterations: breaker.Count(),
 			}, nil
@@ -113,6 +114,7 @@ func (o *Orchestrator) HandleText(ctx context.Context, traceID, userText string)
 				return Result{Model: respModel, Iterations: iter}, authErr
 			}
 
+			o.logger.Info("executing mcp tool", "trace_id", traceID, "tool", tc.Function.Name, "iteration", iter)
 			out, execErr := o.tools.Execute(ctx, traceID, tc.Function.Name, tc.Function.Arguments)
 			if execErr != nil {
 				out = fmt.Sprintf("tool error: %v", execErr)
@@ -126,4 +128,11 @@ func (o *Orchestrator) HandleText(ctx context.Context, traceID, userText string)
 			})
 		}
 	}
+}
+
+func stripThinking(s string) string {
+	if idx := strings.LastIndex(s, "</think>"); idx != -1 {
+		return strings.TrimSpace(s[idx+len("</think>"):])
+	}
+	return strings.TrimSpace(s)
 }
