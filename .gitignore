@@ -1,0 +1,109 @@
+# ==============================================================================
+# Jarvis Monorepo — .gitignore
+# Stack: Rust (edge-rust), Go (core-go), Python/uv (ml-python), TS/pnpm (V1)
+# ==============================================================================
+
+# --- Ambiente e Segredos ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+
+# --- Rust (services/edge-rust) ---
+# Nota: Cargo.lock deve ser versionado em aplicações binárias
+**/target/
+**/*.rs.bk
+*.pdb
+
+# --- Go (services/core-go) ---
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.out
+coverage.html
+services/core-go/bin/
+vendor/
+go.work
+go.work.sum
+
+# --- Python / uv (services/ml-python) ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.Python
+pip-wheel-metadata/
+.uv-cache/
+
+# --- TypeScript / Node / pnpm (services/integrations-ts) ---
+node_modules/
+**/dist/
+**/build/
+*.tsbuildinfo
+.pnpm-store/
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --- Modelos de IA, Pesos e Áudio Local ---
+# Evite commitar pesos de STT/TTS/VAD (ONNX, Whisper, Piper, Kokoro, Ollama) e áudio bruto
+*.onnx
+*.onnx.data
+*.gguf
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.tflite
+*.wav
+*.pcm
+*.mp3
+*.flac
+*.ogg
+*.m4a
+.cache/
+
+# --- Bancos de Dados e Estado Local ---
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# --- Docker e Infraestrutura Local ---
+docker-compose.override.yml
+infra/docker-compose.override.yml
+
+# --- Logs e Arquivos Temporários ---
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+*.bak
+
+# --- Editores, IDEs e Sistema Operacional ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.direnv/
+.DS_Store
+Thumbs.db

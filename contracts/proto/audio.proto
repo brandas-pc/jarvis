@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package jarvis.audio.v1;
+
+option go_package = "jarvis/contracts/audio/v1;audiov1";
+
+service AudioPipeline {
+  // Streaming de áudio PCM bruto do edge-rust (host) para o ml-python (Docker)
+  rpc TranscribeStream (stream AudioChunk) returns (TranscriptResponse);
+}
+
+message AudioChunk {
+  string trace_id = 1;
+  bytes pcm_data = 2;      // 16kHz, 16-bit signed LE, mono
+  int32 sample_rate = 3;
+  bool is_final = 4;
+}
+
+message TranscriptResponse {
+  string trace_id = 1;
+  string text = 2;
+  string language = 3;
+  float duration_ms = 4;
+}

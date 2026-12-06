@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  infra-and-contracts:
+    name: Validate Infra & Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Docker Compose syntax
+        run: docker compose -f infra/docker-compose.yml config --quiet
+
+      - name: Validate NATS event JSON schema
+        run: python3 -m json.tool contracts/schemas/events.schema.json > /dev/null
+
+  core-go:
+    name: Go (core-go)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for core-go module
+        id: check
+        run: |
+          if [ -f "services/core-go/go.mod" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Go
+        if: steps.check.outputs.exists == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: services/core-go/go.mod
+          cache: false
+
+      - name: Vet and test core-go
+        if: steps.check.outputs.exists == 'true'
+        working-directory: services/core-go
+        run: |
+          go vet ./...
+          go test -v ./...
+
+      - name: Skip core-go (not initialized yet)
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          echo "Skipping core-go: services/core-go/go.mod not present yet."
+
+  edge-rust:
+    name: Rust (edge-rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for edge-rust crate
+        id: check
+        run: |
+          if [ -f "services/edge-rust/Cargo.toml" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install ALSA system dependencies
+        if: steps.check.outputs.exists == 'true'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+
+      - name: Set up Rust toolchain
+        if: steps.check.outputs.exists == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check edge-rust
+        if: steps.check.outputs.exists == 'true'
+        working-directory: services/edge-rust
+        run: cargo check --all-targets
+
+      - name: Skip edge-rust (not initialized yet)
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          echo "Skipping edge-rust: services/edge-rust/Cargo.toml not present yet."
+
+  ml-python:
+    name: Python (ml-python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for ml-python project
+        id: check
+        run: |
+          if [ -f "services/ml-python/pyproject.toml" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up uv
+        if: steps.check.outputs.exists == 'true'
+        uses: astral-sh/setup-uv@v5
+
+      - name: Lint ml-python with ruff
+        if: steps.check.outputs.exists == 'true'
+        working-directory: services/ml-python
+        run: uvx ruff check .
+
+      - name: Skip ml-python (not initialized yet)
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          echo "Skipping ml-python: services/ml-python/pyproject.toml not present yet."

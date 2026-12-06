@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jarvis.local/schemas/events.schema.json",
+  "title": "JarvisNATSEnvelope",
+  "type": "object",
+  "required": ["trace_id", "timestamp", "source", "priority", "payload"],
+  "properties": {
+    "trace_id": {
+      "type": "string",
+      "description": "UUIDv7 gerado no início da interação para rastreamento distribuído."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "type": "string",
+      "description": "Serviço e módulo emissor (ex: edge-rust/cli, core-go/agent)."
+    },
+    "priority": {
+      "type": "string",
+      "enum": ["low", "normal", "high"]
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": false
+}

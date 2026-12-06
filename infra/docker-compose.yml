@@ -1,0 +1,89 @@
+name: jarvis-mvp
+
+services:
+  nats:
+    image: nats:2.10-alpine
+    container_name: jarvis-nats
+    command: ["-c", "/etc/nats/nats-server.conf"]
+    ports:
+      - "127.0.0.1:4222:4222"   # Clientes (edge-rust no host)
+      - "127.0.0.1:8222:8222"   # Monitoramento HTTP
+    volumes:
+      - ./nats/nats-server.conf:/etc/nats/nats-server.conf:ro
+      - nats_data:/data
+    restart: unless-stopped
+
+  ai-memory:
+    image: akitaonrails/ai-memory:latest
+    container_name: jarvis-ai-memory
+    ports:
+      - "127.0.0.1:8085:8085"
+    volumes:
+      - ../docs/ai-memory:/data/wiki
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: jarvis-ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_KEEP_ALIVE=5m
+      - OLLAMA_MAX_LOADED_MODELS=1
+    restart: unless-stopped
+
+  ai-gateway:
+    image: ghcr.io/berriai/litellm:main-latest
+    container_name: jarvis-ai-gateway
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./gateway/config.yaml:/app/config.yaml:ro
+    env_file:
+      - path: ../.env
+        required: false
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  ml-python:
+    build:
+      context: ../services/ml-python
+      dockerfile: Dockerfile
+    container_name: jarvis-ml-python
+    ports:
+      - "127.0.0.1:50051:50051" # gRPC streaming de áudio (edge-rust -> ml-python)
+    environment:
+      - NATS_URL=nats://nats:4222
+      - STT_MODEL=small         # faster-whisper int8 (leve em CPU)
+      - TTS_ENGINE=piper        # ou kokoro
+    volumes:
+      - ml_models:/root/.cache
+    depends_on:
+      - nats
+    restart: unless-stopped
+
+  core-go:
+    build:
+      context: ../services/core-go
+      dockerfile: Dockerfile
+    container_name: jarvis-core-go
+    environment:
+      - NATS_URL=nats://nats:4222
+      - AI_GATEWAY_URL=http://ai-gateway:4000/v1
+      - AI_GATEWAY_KEY=${LITELLM_MASTER_KEY:-sk-jarvis-local-dev}
+      - JARVIS_MODE=read_only   # Trava do Conselho para o MVP
+      - MAX_TOOL_ITERATIONS=6   # Circuit Breaker por trace_id
+    depends_on:
+      - nats
+      - ai-gateway
+      - ml-python
+    restart: unless-stopped
+
+volumes:
+  nats_data:
+  ollama_data:
+  ml_models:

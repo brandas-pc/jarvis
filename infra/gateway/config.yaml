@@ -1,0 +1,26 @@
+model_list:
+  # MVP 100% local mode: route jarvis-fast directly to local Ollama (no cloud API key required).
+  # To re-enable cloud Gemini Flash with local fallback later, swap jarvis-fast to:
+  #   model: gemini/gemini-2.5-flash
+  #   api_key: os.environ/GEMINI_API_KEY
+  # and uncomment router_settings.fallbacks below.
+  - model_name: jarvis-fast
+    litellm_params:
+      model: ollama/qwen3:4b
+      api_base: http://ollama:11434
+
+  - model_name: jarvis-local
+    litellm_params:
+      model: ollama/qwen3:4b
+      api_base: http://ollama:11434
+
+router_settings:
+  # fallbacks:
+  #   - {"jarvis-fast": ["jarvis-local"]}
+  num_retries: 2
+  timeout: 60
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  max_budget: 5.0          # Teto de segurança em USD
+  budget_duration: "30d"
