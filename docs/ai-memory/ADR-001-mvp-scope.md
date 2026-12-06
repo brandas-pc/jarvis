@@ -1,3 +1,9 @@
+---
+type: Note
+generated:
+  by: process:ai-memory/3.7.3
+  at: 2026-12-02T06:21:48Z
+---
 ## ADR-001: Escopo Enxuto do MVP Poliglota do Jarvis
 - **Status:** Aprovado (com cortes)
 - **Fase:** MVP

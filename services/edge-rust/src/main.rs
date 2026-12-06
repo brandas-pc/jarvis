@@ -168,6 +168,7 @@ async fn send_text_and_wait(
         .await
         .map_err(|err| format!("failed to flush NATS connection: {err}"))?;
 
+    eprintln!("[thinking | trace={trace_id}] ...");
     let reply = wait_for_agent_reply(resp_sub, &trace_id, timeout).await?;
     Ok((trace_id, reply))
 }
@@ -204,6 +205,7 @@ async fn run_push_to_talk(
     }
 
     println!("[stt | trace={trace_id}] {}", transcript.text.trim());
+    eprintln!("[thinking | trace={trace_id}] ...");
 
     let reply = wait_for_agent_reply(resp_sub, &trace_id, timeout).await?;
     print_reply(&trace_id, &reply);
