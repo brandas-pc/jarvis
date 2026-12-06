@@ -1,5 +1,8 @@
 # Jarvis — Polyglot Local-First Terminal AI Assistant
 
+[![CI](https://github.com/brandas-pc/jarvis/actions/workflows/ci.yml/badge.svg)](https://github.com/brandas-pc/jarvis/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Jarvis is a **local-first, event-driven personal AI assistant** built as a polyglot microservices monorepo. Each language runs where it excels: **Rust** runs natively on the host for low-latency audio capture and terminal UX, **Go** orchestrates LLM workflows, MCP tool execution, and safety guardrails inside Docker, and **Python** handles local speech-to-text and text-to-speech inference.
 
 ---
@@ -151,3 +154,9 @@ flowchart LR
 - **Roadmap:** [docs/ROADMAP.md](docs/ROADMAP.md)
 - **Agent Invariants:** [AGENTS.md](AGENTS.md)
 - **Contracts:** [NATS Event Schema](contracts/schemas/events.schema.json) | [gRPC Audio Proto](contracts/proto/audio.proto)
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
