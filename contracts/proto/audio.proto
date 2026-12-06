@@ -5,15 +5,23 @@ package jarvis.audio.v1;
 option go_package = "jarvis/contracts/audio/v1;audiov1";
 
 service AudioPipeline {
-  // Streaming de áudio PCM bruto do edge-rust (host) para o ml-python (Docker)
+  // Raw PCM audio streaming from edge-rust (host) to ml-python (Docker) for STT
   rpc TranscribeStream (stream AudioChunk) returns (TranscriptResponse);
+
+  // Synthesized PCM audio streaming from ml-python (Docker) to edge-rust (host) for TTS playback
+  rpc StreamAudio (AudioRequest) returns (stream AudioChunk);
 }
 
 message AudioChunk {
   string trace_id = 1;
-  bytes pcm_data = 2;      // 16kHz, 16-bit signed LE, mono
+  bytes pcm_data = 2;      // 16-bit signed LE mono PCM (16kHz for STT; TTS sample_rate for StreamAudio)
   int32 sample_rate = 3;
   bool is_final = 4;
+}
+
+message AudioRequest {
+  string trace_id = 1;
+  string audio_id = 2;
 }
 
 message TranscriptResponse {

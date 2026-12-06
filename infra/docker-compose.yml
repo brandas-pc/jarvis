@@ -51,8 +51,8 @@ services:
 
   ml-python:
     build:
-      context: ../services/ml-python
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: services/ml-python/Dockerfile
     container_name: jarvis-ml-python
     ports:
       - "127.0.0.1:50051:50051" # gRPC streaming de áudio (edge-rust -> ml-python)
@@ -60,6 +60,7 @@ services:
       - NATS_URL=nats://nats:4222
       - STT_MODEL=small         # faster-whisper int8 (leve em CPU)
       - TTS_ENGINE=piper        # ou kokoro
+      - PIPER_VOICE=en_US-lessac-medium
     volumes:
       - ml_models:/root/.cache
     depends_on:

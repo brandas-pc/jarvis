@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 pub const SUBJECT_INPUT_TEXT: &str = "jarvis.input.text";
 pub const SUBJECT_AGENT_RESPONSE: &str = "jarvis.agent.response";
+pub const SUBJECT_AUDIO_PLAY: &str = "jarvis.audio.play";
 pub const SUBJECT_SYS_STATE_EDGE: &str = "jarvis.sys.state.edge-rust";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +95,40 @@ pub fn parse_agent_response(bytes: &[u8]) -> Result<(Envelope, AgentReply), Stri
     Ok((env, reply))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioPlayMeta {
+    pub audio_id: String,
+    pub sample_rate: u32,
+}
+
+pub fn parse_audio_play(bytes: &[u8]) -> Result<(Envelope, AudioPlayMeta), String> {
+    let env: Envelope =
+        serde_json::from_slice(bytes).map_err(|err| format!("invalid audio.play JSON: {err}"))?;
+
+    let audio_id = env
+        .payload
+        .get("audio_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "audio.play missing payload.audio_id".to_string())?
+        .to_string();
+
+    let sample_rate = env
+        .payload
+        .get("sample_rate")
+        .and_then(Value::as_u64)
+        .filter(|&r| r > 0)
+        .unwrap_or(22_050) as u32;
+
+    Ok((
+        env,
+        AudioPlayMeta {
+            audio_id,
+            sample_rate,
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,5 +195,20 @@ mod tests {
         let (_, err_reply) = parse_agent_response(err_raw).expect("parse err reply");
         assert_eq!(err_reply.error.as_deref(), Some("circuit breaker tripped"));
         assert_eq!(err_reply.iterations, Some(6));
+    }
+
+    #[test]
+    fn parse_audio_play_extracts_metadata() {
+        let raw = br#"{
+            "trace_id": "019af000-0000-7000-8000-000000000003",
+            "timestamp": "2026-12-06T21:00:00Z",
+            "source": "ml-python/tts",
+            "priority": "normal",
+            "payload": {"audio_id": "019af000-0000-7000-8000-000000000003", "sample_rate": 22050, "channels": 1}
+        }"#;
+        let (env, meta) = parse_audio_play(raw).expect("parse audio.play");
+        assert_eq!(env.trace_id, "019af000-0000-7000-8000-000000000003");
+        assert_eq!(meta.audio_id, "019af000-0000-7000-8000-000000000003");
+        assert_eq!(meta.sample_rate, 22050);
     }
 }
