@@ -7,10 +7,17 @@ import numpy as np
 class WhisperSTT:
     """Lazy-loaded faster-whisper CPU speech-to-text engine."""
 
-    def __init__(self, model_name: str, compute_type: str, cache_dir: str) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        compute_type: str,
+        cache_dir: str,
+        language: str | None = None,
+    ) -> None:
         self._model_name = model_name
         self._compute_type = compute_type
         self._cache_dir = Path(cache_dir) / "whisper"
+        self._language = language
         self._model = None
         self._lock = Lock()
 
@@ -43,7 +50,7 @@ class WhisperSTT:
             samples = np.interp(x_new, x_old, samples).astype(np.float32)
 
         model = self._get_model()
-        segments, info = model.transcribe(samples, vad_filter=True)
+        segments, info = model.transcribe(samples, language=self._language, vad_filter=True)
         text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
         language = getattr(info, "language", None) or "en"
         return text, language, duration_ms

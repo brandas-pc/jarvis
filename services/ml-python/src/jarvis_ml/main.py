@@ -56,7 +56,7 @@ async def run() -> None:
 
     nc = await nats.connect(cfg.nats_url, name="jarvis-ml-python")
     audio_store = AudioStore(max_items=cfg.audio_cache_max_items)
-    stt = WhisperSTT(cfg.stt_model, cfg.stt_compute_type, cfg.model_cache_dir)
+    stt = WhisperSTT(cfg.stt_model, cfg.stt_compute_type, cfg.model_cache_dir, cfg.stt_language)
     tts = PiperTTS(cfg.piper_voice, cfg.model_cache_dir)
 
     async def publish_text(trace_id: str, text: str, language: str, duration_ms: float) -> None:

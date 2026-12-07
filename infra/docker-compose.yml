@@ -59,8 +59,9 @@ services:
     environment:
       - NATS_URL=nats://nats:4222
       - STT_MODEL=small         # faster-whisper int8 (leve em CPU)
+      - STT_LANGUAGE=pt
       - TTS_ENGINE=piper        # ou kokoro
-      - PIPER_VOICE=en_US-lessac-medium
+      - PIPER_VOICE=pt_BR-faber-medium
     volumes:
       - ml_models:/root/.cache
     depends_on:

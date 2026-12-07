@@ -4,11 +4,14 @@ mod grpc_client;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_nats::Subscriber;
 use futures::StreamExt;
 use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use audio::{play_pcm_i16, RecordingSession, TARGET_SAMPLE_RATE};
@@ -16,6 +19,12 @@ use events::{
     parse_agent_response, parse_audio_play, AgentReply, AudioPlayMeta, Envelope,
     SUBJECT_AGENT_RESPONSE, SUBJECT_AUDIO_PLAY, SUBJECT_INPUT_TEXT, SUBJECT_SYS_STATE_EDGE,
 };
+
+#[derive(Debug, Clone)]
+struct AudioPlayEvent {
+    trace_id: String,
+    meta: AudioPlayMeta,
+}
 
 enum CliMode {
     Help,
@@ -49,7 +58,7 @@ fn print_usage() {
     println!(
         "jarvis-edge — native host CLI and push-to-talk audio edge for Jarvis\n\n\
          USAGE:\n  \
-           jarvis-edge                Start interactive REPL (type /ptt for push-to-talk)\n  \
+           jarvis-edge                Start interactive REPL (/ptt for voice, /stop to mute, /quit to exit)\n  \
            jarvis-edge --ptt          Record one push-to-talk voice command and exit\n  \
            jarvis-edge --once <TEXT>  Send one text prompt and exit\n  \
            jarvis-edge -p <TEXT>      Alias for --once\n  \
@@ -60,6 +69,12 @@ fn print_usage() {
            AUDIO_PLAYBACK             Play TTS audio over speakers (default: true)\n  \
            RESPONSE_TIMEOUT_SECS      Response timeout in seconds (default: 300)"
     );
+}
+
+fn cancel_active_audio(active: &mut Option<Arc<AtomicBool>>) {
+    if let Some(flag) = active.take() {
+        flag.store(true, Ordering::Relaxed);
+    }
 }
 
 async fn wait_for_agent_reply(
@@ -91,25 +106,22 @@ async fn wait_for_agent_reply(
     })?
 }
 
-async fn wait_for_audio_play(
-    subscriber: &mut Subscriber,
+async fn wait_for_audio_event(
+    rx: &mut broadcast::Receiver<AudioPlayEvent>,
     trace_id: &str,
     timeout: Duration,
 ) -> Result<AudioPlayMeta, String> {
     tokio::time::timeout(timeout, async {
-        while let Some(msg) = subscriber.next().await {
-            match parse_audio_play(&msg.payload) {
-                Ok((env, meta)) => {
-                    if env.trace_id == trace_id {
-                        return Ok(meta);
-                    }
-                }
-                Err(err) => {
-                    eprintln!("warning: ignored invalid audio.play event: {err}");
+        loop {
+            match rx.recv().await {
+                Ok(evt) if evt.trace_id == trace_id => return Ok(evt.meta),
+                Ok(_) => continue,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => {
+                    return Err("audio.play dispatcher closed".to_string());
                 }
             }
         }
-        Err("NATS audio.play subscription closed".to_string())
     })
     .await
     .map_err(|_| {
@@ -120,21 +132,74 @@ async fn wait_for_audio_play(
     })?
 }
 
-async fn maybe_play_tts(
-    audio_sub: &mut Subscriber,
-    grpc_url: &str,
-    trace_id: &str,
+fn spawn_tts_playback(
+    mut rx: broadcast::Receiver<AudioPlayEvent>,
+    grpc_url: String,
+    trace_id: String,
+    active_audio: &mut Option<Arc<AtomicBool>>,
     playback_enabled: bool,
 ) {
+    cancel_active_audio(active_audio);
     if !playback_enabled {
         return;
     }
-    match wait_for_audio_play(audio_sub, trace_id, Duration::from_secs(60)).await {
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    *active_audio = Some(Arc::clone(&cancel));
+
+    tokio::spawn(async move {
+        let meta = match wait_for_audio_event(&mut rx, &trace_id, Duration::from_secs(60)).await {
+            Ok(meta) => meta,
+            Err(err) => {
+                if !cancel.load(Ordering::Relaxed) {
+                    eprintln!("warning: {err}");
+                }
+                return;
+            }
+        };
+
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+
+        match grpc_client::fetch_audio(&grpc_url, &trace_id, &meta.audio_id).await {
+            Ok((pcm, rate)) => {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let effective_rate = if rate > 0 { rate } else { meta.sample_rate };
+                let cancel_for_play = Arc::clone(&cancel);
+                if let Err(err) = tokio::task::spawn_blocking(move || {
+                    play_pcm_i16(&pcm, effective_rate, cancel_for_play)
+                })
+                .await
+                .map_err(|e| format!("playback task panicked: {e}"))
+                .and_then(|r| r)
+                {
+                    eprintln!("warning: audio playback failed: {err}");
+                }
+            }
+            Err(err) => {
+                if !cancel.load(Ordering::Relaxed) {
+                    eprintln!("warning: failed to fetch TTS audio via gRPC: {err}");
+                }
+            }
+        }
+    });
+}
+
+async fn play_tts_blocking(
+    rx: &mut broadcast::Receiver<AudioPlayEvent>,
+    grpc_url: &str,
+    trace_id: &str,
+) {
+    match wait_for_audio_event(rx, trace_id, Duration::from_secs(60)).await {
         Ok(meta) => match grpc_client::fetch_audio(grpc_url, trace_id, &meta.audio_id).await {
             Ok((pcm, rate)) => {
                 let effective_rate = if rate > 0 { rate } else { meta.sample_rate };
+                let cancel = Arc::new(AtomicBool::new(false));
                 if let Err(err) =
-                    tokio::task::spawn_blocking(move || play_pcm_i16(&pcm, effective_rate))
+                    tokio::task::spawn_blocking(move || play_pcm_i16(&pcm, effective_rate, cancel))
                         .await
                         .map_err(|e| format!("playback task panicked: {e}"))
                         .and_then(|r| r)
@@ -176,11 +241,9 @@ async fn send_text_and_wait(
 async fn run_push_to_talk(
     lines: &mut tokio::io::Lines<BufReader<tokio::io::Stdin>>,
     resp_sub: &mut Subscriber,
-    audio_sub: &mut Subscriber,
     grpc_url: &str,
     timeout: Duration,
-    playback_enabled: bool,
-) -> Result<(), String> {
+) -> Result<(String, AgentReply), String> {
     let session = RecordingSession::start()?;
     println!("[PTT] Recording... press Enter to stop.");
     let _ = io::stdout().flush();
@@ -208,11 +271,7 @@ async fn run_push_to_talk(
     eprintln!("[thinking | trace={trace_id}] ...");
 
     let reply = wait_for_agent_reply(resp_sub, &trace_id, timeout).await?;
-    print_reply(&trace_id, &reply);
-    if reply.error.is_none() {
-        maybe_play_tts(audio_sub, grpc_url, &trace_id, playback_enabled).await;
-    }
-    Ok(())
+    Ok((trace_id, reply))
 }
 
 fn print_reply(trace_id: &str, reply: &AgentReply) {
@@ -278,6 +337,24 @@ async fn main() -> ExitCode {
         }
     };
 
+    let (audio_tx, _) = broadcast::channel::<AudioPlayEvent>(32);
+    let audio_tx_clone = audio_tx.clone();
+    tokio::spawn(async move {
+        while let Some(msg) = audio_sub.next().await {
+            match parse_audio_play(&msg.payload) {
+                Ok((env, meta)) => {
+                    let _ = audio_tx_clone.send(AudioPlayEvent {
+                        trace_id: env.trace_id,
+                        meta,
+                    });
+                }
+                Err(err) => {
+                    eprintln!("warning: ignored invalid audio.play event: {err}");
+                }
+            }
+        }
+    });
+
     if let Ok(state_bytes) = serde_json::to_vec(&Envelope::new_state("ready")) {
         let _ = client
             .publish(SUBJECT_SYS_STATE_EDGE, state_bytes.into())
@@ -303,18 +380,20 @@ async fn main() -> ExitCode {
             }
         }
         CliMode::PushToTalk => {
+            let mut audio_rx = audio_tx.subscribe();
             let mut lines = BufReader::new(tokio::io::stdin()).lines();
-            match run_push_to_talk(
-                &mut lines,
-                &mut resp_sub,
-                &mut audio_sub,
-                &grpc_url,
-                timeout,
-                playback_enabled,
-            )
-            .await
-            {
-                Ok(()) => ExitCode::SUCCESS,
+            match run_push_to_talk(&mut lines, &mut resp_sub, &grpc_url, timeout).await {
+                Ok((trace_id, reply)) => {
+                    print_reply(&trace_id, &reply);
+                    if reply.error.is_none() && playback_enabled {
+                        play_tts_blocking(&mut audio_rx, &grpc_url, &trace_id).await;
+                    }
+                    if reply.error.is_some() {
+                        ExitCode::FAILURE
+                    } else {
+                        ExitCode::SUCCESS
+                    }
+                }
                 Err(err) => {
                     eprintln!("error: {err}");
                     ExitCode::FAILURE
@@ -323,9 +402,10 @@ async fn main() -> ExitCode {
         }
         CliMode::Interactive => {
             println!(
-                "Jarvis Edge CLI connected to {nats_url} (gRPC: {grpc_url}). Type a prompt, /ptt for voice, or /quit to exit."
+                "Jarvis Edge CLI connected to {nats_url} (gRPC: {grpc_url}). Commands: /ptt (voice), /stop (mute), /quit."
             );
             let mut lines = BufReader::new(tokio::io::stdin()).lines();
+            let mut active_audio: Option<Arc<AtomicBool>> = None;
 
             loop {
                 print!("you> ");
@@ -333,6 +413,7 @@ async fn main() -> ExitCode {
 
                 tokio::select! {
                     _ = tokio::signal::ctrl_c() => {
+                        cancel_active_audio(&mut active_audio);
                         println!("\nbye.");
                         break;
                     }
@@ -344,37 +425,82 @@ async fn main() -> ExitCode {
                                     continue;
                                 }
                                 if matches!(trimmed, "/quit" | "/exit") {
+                                    cancel_active_audio(&mut active_audio);
                                     println!("bye.");
                                     break;
                                 }
+                                if matches!(trimmed, "/stop" | "/s") {
+                                    cancel_active_audio(&mut active_audio);
+                                    println!("[audio stopped]");
+                                    continue;
+                                }
                                 if matches!(trimmed, "/ptt" | "/v") {
-                                    if let Err(err) = run_push_to_talk(
-                                        &mut lines,
-                                        &mut resp_sub,
-                                        &mut audio_sub,
-                                        &grpc_url,
-                                        timeout,
-                                        playback_enabled,
-                                    ).await {
-                                        eprintln!("error: {err}");
+                                    cancel_active_audio(&mut active_audio);
+                                    let audio_rx = audio_tx.subscribe();
+                                    tokio::select! {
+                                        _ = tokio::signal::ctrl_c() => {
+                                            cancel_active_audio(&mut active_audio);
+                                            println!("\nbye.");
+                                            break;
+                                        }
+                                        res = run_push_to_talk(&mut lines, &mut resp_sub, &grpc_url, timeout) => {
+                                            match res {
+                                                Ok((trace_id, reply)) => {
+                                                    print_reply(&trace_id, &reply);
+                                                    if reply.error.is_none() {
+                                                        spawn_tts_playback(
+                                                            audio_rx,
+                                                            grpc_url.clone(),
+                                                            trace_id,
+                                                            &mut active_audio,
+                                                            playback_enabled,
+                                                        );
+                                                    }
+                                                }
+                                                Err(err) => eprintln!("error: {err}"),
+                                            }
+                                        }
                                     }
                                     continue;
                                 }
-                                match send_text_and_wait(&client, &mut resp_sub, trimmed, timeout).await {
-                                    Ok((trace_id, reply)) => {
-                                        print_reply(&trace_id, &reply);
-                                        if reply.error.is_none() {
-                                            maybe_play_tts(&mut audio_sub, &grpc_url, &trace_id, playback_enabled).await;
+                                if trimmed.starts_with('/') {
+                                    println!("Unknown command {trimmed:?}. Commands: /ptt (voice), /stop (stop audio), /quit.");
+                                    continue;
+                                }
+
+                                let audio_rx = audio_tx.subscribe();
+                                tokio::select! {
+                                    _ = tokio::signal::ctrl_c() => {
+                                        cancel_active_audio(&mut active_audio);
+                                        println!("\nbye.");
+                                        break;
+                                    }
+                                    res = send_text_and_wait(&client, &mut resp_sub, trimmed, timeout) => {
+                                        match res {
+                                            Ok((trace_id, reply)) => {
+                                                print_reply(&trace_id, &reply);
+                                                if reply.error.is_none() {
+                                                    spawn_tts_playback(
+                                                        audio_rx,
+                                                        grpc_url.clone(),
+                                                        trace_id,
+                                                        &mut active_audio,
+                                                        playback_enabled,
+                                                    );
+                                                }
+                                            }
+                                            Err(err) => eprintln!("error: {err}"),
                                         }
                                     }
-                                    Err(err) => eprintln!("error: {err}"),
                                 }
                             }
                             Ok(None) => {
+                                cancel_active_audio(&mut active_audio);
                                 println!("\nbye.");
                                 break;
                             }
                             Err(err) => {
+                                cancel_active_audio(&mut active_audio);
                                 eprintln!("stdin error: {err}");
                                 return ExitCode::FAILURE;
                             }

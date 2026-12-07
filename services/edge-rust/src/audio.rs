@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
@@ -147,7 +148,14 @@ impl RecordingSession {
     }
 }
 
-pub fn play_pcm_i16(pcm_bytes: &[u8], src_sample_rate: u32) -> Result<(), String> {
+pub fn play_pcm_i16(
+    pcm_bytes: &[u8],
+    src_sample_rate: u32,
+    cancel: Arc<AtomicBool>,
+) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     let mono_i16 = le_bytes_to_pcm_i16(pcm_bytes);
     if mono_i16.is_empty() {
         return Ok(());
@@ -218,7 +226,18 @@ pub fn play_pcm_i16(pcm_bytes: &[u8], src_sample_rate: u32) -> Result<(), String
         .play()
         .map_err(|e| format!("failed to start output stream: {e}"))?;
 
-    std::thread::sleep(Duration::from_millis(duration_ms + 120));
+    let deadline = Instant::now() + Duration::from_millis(duration_ms + 120);
+    while Instant::now() < deadline {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        if let Ok(q) = queue.lock() {
+            if q.is_empty() && Instant::now() + Duration::from_millis(60) >= deadline {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     drop(stream);
     Ok(())
 }

@@ -8,6 +8,7 @@ class Config:
     grpc_bind: str
     stt_model: str
     stt_compute_type: str
+    stt_language: str | None
     tts_engine: str
     piper_voice: str
     model_cache_dir: str
@@ -20,6 +21,7 @@ class Config:
             grpc_bind=os.getenv("GRPC_BIND", "0.0.0.0:50051"),
             stt_model=os.getenv("STT_MODEL", "small"),
             stt_compute_type=os.getenv("STT_COMPUTE_TYPE", "int8"),
+            stt_language=os.getenv("STT_LANGUAGE", "").strip() or None,
             tts_engine=os.getenv("TTS_ENGINE", "piper"),
             piper_voice=os.getenv("PIPER_VOICE", "en_US-lessac-medium"),
             model_cache_dir=os.getenv("MODEL_CACHE_DIR", "/root/.cache/jarvis-ml"),
